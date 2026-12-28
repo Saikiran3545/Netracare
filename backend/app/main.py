@@ -12,7 +12,7 @@ from .config import ALLOWED_ORIGINS
 from .db import engine
 from .errors import ApiError
 from .models import Doctor
-from .routers import appointments, auth, doctors, slots
+from .routers import appointments, auth, doctors, patients, slots, urgent_cases
 from .seed import init_db, seed_if_empty
 
 
@@ -44,10 +44,9 @@ app.add_middleware(
 
 @app.exception_handler(ApiError)
 async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"reason_code": exc.reason_code, "message": exc.message},
-    )
+    content = {"reason_code": exc.reason_code, "message": exc.message}
+    content.update(exc.extra)
+    return JSONResponse(status_code=exc.status_code, content=content)
 
 
 @app.exception_handler(RequestValidationError)
@@ -84,3 +83,5 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(doctors.router, prefix="/api")
 app.include_router(slots.router, prefix="/api")
 app.include_router(appointments.router, prefix="/api")
+app.include_router(patients.router, prefix="/api")
+app.include_router(urgent_cases.router, prefix="/api")

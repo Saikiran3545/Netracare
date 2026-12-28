@@ -12,7 +12,13 @@ from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BASE_DIR.parent
+# The single local .env lives at the project root. Real environment variables win.
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+
 DATA_DIR = Path(os.getenv("NETRACARE_DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = BASE_DIR / "netracare.db"
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}")

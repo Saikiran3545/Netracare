@@ -285,7 +285,7 @@ def _validate_booking(
     )
 
 
-def _resolve_patient(db: Session, actor: Actor, payload: AppointmentCreate) -> Patient:
+def resolve_patient(db: Session, actor: Actor, payload: AppointmentCreate) -> Patient:
     if actor.role == "patient":
         patient = db.get(Patient, actor.patient_id) if actor.patient_id else None
         if patient is None:
@@ -346,12 +346,14 @@ def book(
     actor: Actor,
     payload: AppointmentCreate,
     now: datetime | None = None,
+    *,
+    urgent: bool = False,
 ) -> Appointment:
     now = now or clinic_now()
     with BOOKING_LOCK:
         try:
             doctor = _require_doctor(db, payload.doctor_id)
-            patient = _resolve_patient(db, actor, payload)
+            patient = resolve_patient(db, actor, payload)
             plan = _validate_booking(
                 db,
                 doctor=doctor,
@@ -374,6 +376,8 @@ def book(
                 status="booked",
                 created_at=now,
                 booked_by_role=actor.role,
+                reason=payload.reason,
+                urgent=urgent,
             )
             db.add(appointment)
             db.commit()
@@ -445,6 +449,8 @@ def complete(
     actor: Actor,
     appointment_id: str,
     now: datetime | None = None,
+    *,
+    note: str | None = None,
 ) -> Appointment:
     now = now or clinic_now()
     if actor.role != "doctor":
@@ -465,8 +471,22 @@ def complete(
                     "NOT_ACTIVE",
                     f"This appointment is already {appointment.status}.",
                 )
+            cleaned_note = (note or "").strip()
+            if not cleaned_note:
+                raise ApiError(
+                    422,
+                    "NOTE_REQUIRED",
+                    "Please enter a doctor note before completing the visit.",
+                )
+            if len(cleaned_note) > 5000:
+                raise ApiError(
+                    422,
+                    "NOTE_TOO_LONG",
+                    "The doctor note must be 5000 characters or fewer.",
+                )
             appointment.status = "completed"
             appointment.completed_at = now
+            appointment.doctor_note = cleaned_note
             db.add(appointment)
             db.commit()
             db.refresh(appointment)

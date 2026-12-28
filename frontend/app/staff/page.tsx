@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Banner, type BannerState } from "@/components/Banner";
+import { EmergencyAlert } from "@/components/EmergencyAlert";
 import { Loading } from "@/components/Loading";
 import { Shell } from "@/components/Shell";
 import { SlotPicker } from "@/components/SlotPicker";
@@ -17,7 +18,19 @@ import {
   todayISO,
   visitTypeLabel,
 } from "@/lib/format";
-import type { Appointment, Doctor, SlotsResponse, VisitType } from "@/lib/types";
+import type { Appointment, Doctor, SlotsResponse, UrgentCase, VisitType } from "@/lib/types";
+
+function formatTimestamp(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export default function StaffPage() {
   return (
@@ -37,7 +50,12 @@ function StaffHome() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(true);
   const [banner, setBanner] = useState<BannerState>(null);
+  const [emergency, setEmergency] = useState<string | null>(null);
   const [cancelId, setCancelId] = useState<string | null>(null);
+  const [urgentCases, setUrgentCases] = useState<UrgentCase[]>([]);
+  const [urgentLoading, setUrgentLoading] = useState(true);
+  const [markingCaseId, setMarkingCaseId] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
 
   const [bookDate, setBookDate] = useState("");
   const [visitType, setVisitType] = useState<VisitType>("new");
@@ -89,6 +107,24 @@ function StaffHome() {
       alive = false;
     };
   }, []);
+
+  const loadUrgentCases = useCallback(async () => {
+    setUrgentLoading(true);
+    try {
+      setUrgentCases(await api.urgentCases());
+    } catch (error) {
+      setBanner({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Could not load urgent cases.",
+      });
+    } finally {
+      setUrgentLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadUrgentCases();
+  }, [loadUrgentCases]);
 
   const loadAppointments = useCallback(async () => {
     if (!date) return;
@@ -205,6 +241,13 @@ function StaffHome() {
 
   const handleBook = async () => {
     if (!selectedDoctor || !speciality || !bookDate || !selectedSlot) return;
+    if (!reason.trim()) {
+      setBanner({
+        kind: "error",
+        message: "Enter the patient's reason for the visit (up to 300 characters).",
+      });
+      return;
+    }
     const digits = patientMobile.replace(/\D/g, "");
     if (!patientId && digits.length !== 10) {
       setBanner({
@@ -220,6 +263,7 @@ function StaffHome() {
 
     setBooking(true);
     setBanner(null);
+    setEmergency(null);
     try {
       const appointment = await api.book({
         doctor_id: selectedDoctor.doctor_id,
@@ -227,10 +271,12 @@ function StaffHome() {
         visit_type: visitType,
         date: bookDate,
         start_time: selectedSlot,
+        reason: reason.trim(),
         patient_id: patientId || undefined,
         patient_name: patientId ? undefined : patientName.trim(),
         patient_mobile: patientId ? undefined : digits,
       });
+      setEmergency(appointment.emergency_message ?? null);
       setBanner({
         kind: "success",
         message: `Booked ${appointment.patient_name} with ${appointment.doctor_name} on ${formatDateLong(
@@ -238,7 +284,9 @@ function StaffHome() {
         )} at ${formatTime(appointment.start_time)}.`,
       });
       setSelectedSlot("");
+      setReason("");
       setSlotsVersion((value) => value + 1);
+      await loadUrgentCases();
       if (appointment.date === date) {
         await loadAppointments();
       } else {
@@ -248,9 +296,29 @@ function StaffHome() {
       if (error instanceof ApiError && error.reasonCode === "DOUBLE_BOOKED") {
         setSlotsVersion((value) => value + 1);
       }
+      if (error instanceof ApiError && error.emergencyMessage) {
+        setEmergency(error.emergencyMessage);
+        await loadUrgentCases();
+      }
       showRefusal(error, "Could not book that appointment.");
     } finally {
       setBooking(false);
+    }
+  };
+
+  const handleMarkSeen = async (caseId: number) => {
+    setMarkingCaseId(caseId);
+    setBanner(null);
+    try {
+      await api.markUrgentCaseSeen(caseId);
+      setUrgentCases((current) => current.filter((item) => item.id !== caseId));
+    } catch (error) {
+      setBanner({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Could not mark that case seen.",
+      });
+    } finally {
+      setMarkingCaseId(null);
     }
   };
 
@@ -276,7 +344,65 @@ function StaffHome() {
       title="The clinic day at a glance."
       subtitle="See every appointment by day and doctor, book for any patient, and step in when a patient cannot cancel."
     >
+      <EmergencyAlert message={emergency} onDismiss={() => setEmergency(null)} />
       <Banner value={banner} onDismiss={() => setBanner(null)} />
+
+      <section className="urgent-panel" aria-label="Unseen urgent cases">
+        <div className="urgent-panel-head">
+          <div>
+            <h2 className="urgent-panel-title">Urgent cases</h2>
+            <p className="urgent-panel-sub">
+              Red-flag reasons from bookings. Unseen cases stay here until a staff member marks
+              them seen.
+            </p>
+          </div>
+          <div className="urgent-panel-actions">
+            <span className="urgent-count">{urgentCases.length} unseen</span>
+            <button
+              type="button"
+              className="btn btn-sm urgent-refresh"
+              onClick={() => void loadUrgentCases()}
+              disabled={urgentLoading}
+            >
+              {urgentLoading ? "Refreshing..." : "Refresh"}
+            </button>
+          </div>
+        </div>
+        {urgentLoading && urgentCases.length === 0 ? (
+          <p className="urgent-empty">Loading urgent cases...</p>
+        ) : urgentCases.length === 0 ? (
+          <p className="urgent-empty">No unseen urgent cases.</p>
+        ) : (
+          <div className="urgent-list">
+            {urgentCases.map((item) => (
+              <article className="urgent-case" key={item.id}>
+                <div className="urgent-case-head">
+                  <div>
+                    <strong>{item.patient_name}</strong>
+                    <span className="urgent-case-id">{item.patient_id}</span>
+                  </div>
+                  <span className="urgent-tag urgent-tag-solid">{item.category}</span>
+                </div>
+                <p className="urgent-reason">{item.reason}</p>
+                <p className="urgent-why">
+                  <strong>Why flagged:</strong> {item.explanation}
+                </p>
+                <div className="urgent-case-foot">
+                  <span className="urgent-time">{formatTimestamp(item.created_at)}</span>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => void handleMarkSeen(item.id)}
+                    disabled={markingCaseId === item.id}
+                  >
+                    {markingCaseId === item.id ? "Marking..." : "Mark seen"}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="stat-grid">
         <div className="stat">
@@ -405,6 +531,7 @@ function StaffHome() {
                       <th>Patient</th>
                       <th>Doctor</th>
                       <th>Visit</th>
+                      <th>Reason</th>
                       <th>Status</th>
                       <th aria-label="Actions" />
                     </tr>
@@ -436,7 +563,15 @@ function StaffHome() {
                           </div>
                         </td>
                         <td>
-                          <StatusPill status={appointment.status} />
+                          <div className="table-reason">{appointment.reason || "—"}</div>
+                        </td>
+                        <td>
+                          <div className="tag-row">
+                            {appointment.urgent ? (
+                              <span className="urgent-tag">Urgent</span>
+                            ) : null}
+                            <StatusPill status={appointment.status} />
+                          </div>
                         </td>
                         <td>
                           <div className="table-actions">
@@ -633,6 +768,21 @@ function StaffHome() {
               onSelect={setSelectedSlot}
             />
 
+            <div className="field">
+              <label htmlFor="walkin-reason">Reason for visit</label>
+              <textarea
+                id="walkin-reason"
+                className="input textarea"
+                rows={3}
+                required
+                maxLength={300}
+                placeholder="What the patient says is the reason for the visit."
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+              <span className="hint">{reason.trim().length}/300 characters.</span>
+            </div>
+
             <div className="confirm-bar">
               <div className="confirm-summary">
                 {selectedSlot && selectedDoctor ? (
@@ -654,7 +804,7 @@ function StaffHome() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!selectedSlot || !speciality || booking}
+                disabled={!selectedSlot || !speciality || !reason.trim() || booking}
                 onClick={() => void handleBook()}
               >
                 {booking ? "Booking..." : "Book appointment"}

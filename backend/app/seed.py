@@ -1,7 +1,8 @@
-"""Load the NetraCare data pack into SQLite.
+"""Load the NetraCare data packs into SQLite.
 
-The loader is idempotent: it only fills tables that are empty. Appointments are
-never loaded, because bookings are made through the API (R1).
+Reference tables are filled when empty. Data pack 2 profiles and completed past
+visits are imported incrementally and idempotently, so restarting never creates
+duplicates. New bookings are still only created through the API.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import date as date_type
+from datetime import datetime, time as time_type
 from pathlib import Path
 
 from sqlmodel import Session, SQLModel, select
@@ -22,6 +24,7 @@ from .models import (
     DoctorSpeciality,
     Holiday,
     Patient,
+    UrgentCase,
     WeeklySchedule,
 )
 
@@ -87,8 +90,87 @@ def load_patients(db: Session) -> None:
         )
 
 
+def load_patient_profiles(db: Session) -> int:
+    """Apply general health and allergies from data pack 2 to existing patients."""
+    path = DATA_DIR / "patient_profiles.csv"
+    if not path.exists():
+        print(f"[NetraCare] Data pack 2 file not found, skipping: {path}")
+        return 0
+
+    changed = 0
+    for row in _rows("patient_profiles.csv"):
+        patient = db.get(Patient, row["patient_id"])
+        if patient is None:
+            print(f"[NetraCare] Skipping profile for unknown patient {row['patient_id']}.")
+            continue
+        general_health = row.get("general_health") or None
+        allergies = row.get("allergies") or None
+        if patient.general_health != general_health or patient.allergies != allergies:
+            patient.general_health = general_health
+            patient.allergies = allergies
+            db.add(patient)
+            changed += 1
+    return changed
+
+
+def load_past_visits(db: Session) -> int:
+    """Import past_visits.csv rows as completed appointments, once per visit_id."""
+    path = DATA_DIR / "past_visits.csv"
+    if not path.exists():
+        print(f"[NetraCare] Data pack 2 file not found, skipping: {path}")
+        return 0
+
+    imported = 0
+    for row in _rows("past_visits.csv"):
+        visit_id = row["visit_id"]
+        if db.get(Appointment, visit_id) is not None:
+            continue
+
+        patient = db.get(Patient, row["patient_id"])
+        doctor = db.get(Doctor, row["doctor_id"])
+        if patient is None or doctor is None:
+            print(
+                f"[NetraCare] Skipping past visit {visit_id}: "
+                f"unknown patient or doctor ({row['patient_id']}, {row['doctor_id']})."
+            )
+            continue
+
+        visit_type = row["visit_type"].lower()
+        if visit_type not in {"new", "follow_up"}:
+            print(f"[NetraCare] Skipping past visit {visit_id}: invalid visit_type.")
+            continue
+
+        visit_date = date_type.fromisoformat(row["date"])
+        start = time_type.fromisoformat(row["start_time"])
+        end = time_type.fromisoformat(row["end_time"])
+        started_at = datetime.combine(visit_date, start)
+        completed_at = datetime.combine(visit_date, end)
+
+        db.add(
+            Appointment(
+                appointment_id=visit_id,
+                patient_id=patient.patient_id,
+                doctor_id=doctor.doctor_id,
+                speciality=row["speciality"],
+                visit_type=visit_type,
+                date=visit_date,
+                start_time=start,
+                end_time=end,
+                status="completed",
+                created_at=started_at,
+                completed_at=completed_at,
+                booked_by_role="data_pack",
+                reason=row["reason"],
+                doctor_note=row.get("doctor_note") or None,
+                urgent=False,
+            )
+        )
+        imported += 1
+    return imported
+
+
 def seed_if_empty(db: Session) -> dict[str, int]:
-    """Fill reference tables that are empty. Safe to call on every startup."""
+    """Fill reference tables and import data pack 2. Safe to call on every startup."""
     loaded: dict[str, int] = {}
 
     if not db.exec(select(Doctor.doctor_id)).first():
@@ -104,12 +186,51 @@ def seed_if_empty(db: Session) -> dict[str, int]:
         load_patients(db)
         loaded["patients"] = 1
 
+    # Flush reference rows first so profile updates and visit foreign keys resolve.
+    db.flush()
+    profiles = load_patient_profiles(db)
+    if profiles:
+        loaded["profiles"] = profiles
+    visits = load_past_visits(db)
+    if visits:
+        loaded["past_visits"] = visits
+
     db.commit()
     return loaded
 
 
+def _migrate_sqlite_columns() -> None:
+    """Add Iteration 2 columns to an existing SQLite database without losing rows."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    additions: dict[str, list[tuple[str, str]]] = {
+        "patient": [
+            ("general_health", "TEXT"),
+            ("allergies", "TEXT"),
+        ],
+        "appointment": [
+            ("reason", "VARCHAR(300) NOT NULL DEFAULT ''"),
+            ("doctor_note", "TEXT"),
+            ("urgent", "BOOLEAN NOT NULL DEFAULT 0"),
+        ],
+    }
+    with engine.begin() as connection:
+        for table, columns in additions.items():
+            existing = {
+                row[1]
+                for row in connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            }
+            for column, definition in columns:
+                if column not in existing:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                    )
+
+
 def init_db() -> None:
     SQLModel.metadata.create_all(engine)
+    _migrate_sqlite_columns()
 
 
 def reset_db() -> None:
@@ -118,6 +239,8 @@ def reset_db() -> None:
 
 
 def clear_appointments(db: Session) -> int:
+    for case in db.exec(select(UrgentCase)).all():
+        db.delete(case)
     appointments = db.exec(select(Appointment)).all()
     for appointment in appointments:
         db.delete(appointment)

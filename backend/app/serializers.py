@@ -55,6 +55,8 @@ def appointment_out(
     appointment: Appointment,
     actor: Actor,
     now: datetime | None = None,
+    *,
+    emergency_message: str | None = None,
 ) -> AppointmentOut:
     doctor = db.get(Doctor, appointment.doctor_id)
     patient = db.get(Patient, appointment.patient_id)
@@ -93,6 +95,10 @@ def appointment_out(
         speciality=appointment.speciality,
         visit_type=appointment.visit_type,  # type: ignore[arg-type]
         status=appointment.status,
+        reason=appointment.reason,
+        doctor_note=appointment.doctor_note,
+        urgent=appointment.urgent,
         can_cancel=can_cancel,
         can_complete=can_complete,
+        emergency_message=emergency_message,
     )

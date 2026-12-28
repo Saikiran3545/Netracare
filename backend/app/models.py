@@ -4,7 +4,7 @@ from datetime import date as date_type
 from datetime import time as time_type
 
 from pydantic import NaiveDatetime
-from sqlalchemy import Index, UniqueConstraint, text
+from sqlalchemy import Column, Index, Text, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 
@@ -51,6 +51,8 @@ class Patient(SQLModel, table=True):
     name: str
     mobile: str = Field(unique=True, index=True)
     year_of_birth: int | None = None
+    general_health: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    allergies: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
 
 
 class Appointment(SQLModel, table=True):
@@ -79,6 +81,25 @@ class Appointment(SQLModel, table=True):
     cancelled_at: NaiveDatetime | None = None
     completed_at: NaiveDatetime | None = None
     booked_by_role: str
+    # Iteration 2: booking reason, post-visit note and safety flag.
+    reason: str = Field(default="", max_length=300)
+    doctor_note: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    urgent: bool = Field(default=False)
+
+
+class UrgentCase(SQLModel, table=True):
+    """A red-flag reason saved even when the booking itself is refused."""
+
+    __tablename__ = "urgent_case"
+
+    id: int | None = Field(default=None, primary_key=True)
+    patient_id: str = Field(foreign_key="patient.patient_id", index=True)
+    reason: str = Field(max_length=300)
+    category: str
+    explanation: str
+    created_at: NaiveDatetime
+    seen_at: NaiveDatetime | None = None
+    seen_by: str | None = None
 
 
 class UserSession(SQLModel, table=True):

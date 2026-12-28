@@ -11,8 +11,10 @@ from ..config import clinic_now
 from ..db import get_db
 from ..errors import ApiError, RuleViolation
 from ..models import Appointment
-from ..schemas import AppointmentCreate, AppointmentOut
+from ..schemas import AppointmentCompleteIn, AppointmentCreate, AppointmentOut
 from ..serializers import appointment_out
+from ..services.appointment_service import book_with_safety_check
+from ..services.llm import EMERGENCY_MESSAGE
 
 router = APIRouter(tags=["appointments"])
 
@@ -23,8 +25,15 @@ def create_appointment(
     actor: Actor = Depends(get_actor),
     db: Session = Depends(get_db),
 ) -> AppointmentOut:
-    appointment = rules.book(db, actor, payload)
-    return appointment_out(db, appointment, actor, clinic_now())
+    result = book_with_safety_check(db, actor, payload, now=clinic_now())
+    emergency_message = EMERGENCY_MESSAGE if result.is_urgent else None
+    return appointment_out(
+        db,
+        result.appointment,
+        actor,
+        clinic_now(),
+        emergency_message=emergency_message,
+    )
 
 
 @router.get("/appointments", response_model=list[AppointmentOut])
@@ -86,8 +95,9 @@ def cancel_appointment(
 @router.post("/appointments/{appointment_id}/complete", response_model=AppointmentOut)
 def complete_appointment(
     appointment_id: str,
+    payload: AppointmentCompleteIn,
     actor: Actor = Depends(get_actor),
     db: Session = Depends(get_db),
 ) -> AppointmentOut:
-    appointment = rules.complete(db, actor, appointment_id)
+    appointment = rules.complete(db, actor, appointment_id, note=payload.doctor_note)
     return appointment_out(db, appointment, actor, clinic_now())

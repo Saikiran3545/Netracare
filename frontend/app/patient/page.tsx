@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Banner, type BannerState } from "@/components/Banner";
+import { EmergencyAlert } from "@/components/EmergencyAlert";
 import { Loading } from "@/components/Loading";
 import { Shell } from "@/components/Shell";
 import { SlotPicker } from "@/components/SlotPicker";
@@ -25,6 +26,10 @@ import type {
   SlotsResponse,
   VisitType,
 } from "@/lib/types";
+
+const FACT_CAVEAT = "General information, not medical advice";
+const FALLBACK_FACT =
+  "The eyes work with the brain to turn light into the pictures we see.";
 
 export default function PatientPage() {
   return (
@@ -52,8 +57,13 @@ function PatientHome() {
   const [appointmentsLoading, setAppointmentsLoading] = useState(true);
   const [followUps, setFollowUps] = useState<FollowUpOption[]>([]);
   const [banner, setBanner] = useState<BannerState>(null);
+  const [emergency, setEmergency] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
   const [cancelId, setCancelId] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [fact, setFact] = useState(FALLBACK_FACT);
+  const [factCaveat, setFactCaveat] = useState(FACT_CAVEAT);
+  const [factLoading, setFactLoading] = useState(false);
 
   const selectedDoctor = useMemo(
     () => doctors.find((doctor) => doctor.doctor_id === doctorId) ?? null,
@@ -159,6 +169,29 @@ function PatientHome() {
     void loadFollowUps();
   }, [loadAppointments, loadFollowUps]);
 
+  const loadFact = useCallback(async (previousFact?: string) => {
+    setFactLoading(true);
+    try {
+      const data = await api.factOfTheDay(previousFact);
+      setFact(data.fact);
+      setFactCaveat(data.caveat);
+    } catch {
+      // The card must never be blank, even if the request itself fails.
+      setFact(
+        previousFact && previousFact !== FALLBACK_FACT
+          ? FALLBACK_FACT
+          : "The eyes blink automatically to help keep their surface moist and comfortable.",
+      );
+      setFactCaveat(FACT_CAVEAT);
+    } finally {
+      setFactLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFact();
+  }, [loadFact]);
+
   const sortedAppointments = useMemo(() => {
     return [...appointments].sort((a, b) => {
       const rank = (item: Appointment) => (item.status === "booked" ? 0 : 1);
@@ -183,8 +216,16 @@ function PatientHome() {
 
   const handleBook = async () => {
     if (!selectedDoctor || !speciality || !date || !selectedSlot) return;
+    if (!reason.trim()) {
+      setBanner({
+        kind: "error",
+        message: "Please enter a reason for your visit (up to 300 characters).",
+      });
+      return;
+    }
     setBooking(true);
     setBanner(null);
+    setEmergency(null);
     try {
       const appointment = await api.book({
         doctor_id: selectedDoctor.doctor_id,
@@ -192,7 +233,9 @@ function PatientHome() {
         visit_type: visitType,
         date,
         start_time: selectedSlot,
+        reason: reason.trim(),
       });
+      setEmergency(appointment.emergency_message ?? null);
       setBanner({
         kind: "success",
         message: `Booked ${appointment.speciality} with ${appointment.doctor_name} on ${formatDateLong(
@@ -200,11 +243,15 @@ function PatientHome() {
         )} at ${formatTime(appointment.start_time)}.`,
       });
       setSelectedSlot("");
+      setReason("");
       setSlotsVersion((value) => value + 1);
       await Promise.all([loadAppointments(), loadFollowUps()]);
     } catch (error) {
       if (error instanceof ApiError && error.reasonCode === "DOUBLE_BOOKED") {
         setSlotsVersion((value) => value + 1);
+      }
+      if (error instanceof ApiError && error.emergencyMessage) {
+        setEmergency(error.emergencyMessage);
       }
       showRefusal(error, "Could not book that appointment.");
     } finally {
@@ -244,6 +291,7 @@ function PatientHome() {
       title={`Hello, ${firstName}.`}
       subtitle="Find a doctor, choose a free slot, and keep track of your own visits."
     >
+      <EmergencyAlert message={emergency} onDismiss={() => setEmergency(null)} />
       <Banner value={banner} onDismiss={() => setBanner(null)} />
 
       <div className="stat-grid">
@@ -427,6 +475,30 @@ function PatientHome() {
                     onSelect={setSelectedSlot}
                   />
                 </div>
+
+                <div className="step">
+                  <div className="step-head">
+                    <span className="step-num">4</span>
+                    <span className="step-label">Reason for your visit</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="booking-reason">What brings you in?</label>
+                    <textarea
+                      id="booking-reason"
+                      className="input textarea"
+                      rows={3}
+                      required
+                      maxLength={300}
+                      placeholder="Describe your eye symptoms or reason for the visit."
+                      value={reason}
+                      onChange={(event) => setReason(event.target.value)}
+                    />
+                    <span className="hint">
+                      {reason.trim().length}/300 characters. This is shared with clinic staff and
+                      your assigned doctor only.
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div className="confirm-bar">
@@ -450,7 +522,7 @@ function PatientHome() {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={!selectedSlot || !speciality || booking}
+                  disabled={!selectedSlot || !speciality || !reason.trim() || booking}
                   onClick={handleBook}
                 >
                   {booking ? "Booking..." : "Confirm booking"}
@@ -461,6 +533,27 @@ function PatientHome() {
         </div>
 
         <div className="stack">
+          <section className="card fact-card">
+            <div className="card-head">
+              <div>
+                <h2 className="card-title">Fact of the Day</h2>
+                <p className="card-sub">A little general eye-health knowledge for today.</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => void loadFact(fact)}
+                disabled={factLoading}
+              >
+                {factLoading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+            <div className="card-body">
+              <p className="fact-text">{fact}</p>
+              <p className="fact-caveat">{factCaveat}</p>
+            </div>
+          </section>
+
           {followUps.length > 0 ? (
             <section className="card">
               <div className="card-head">
@@ -536,8 +629,20 @@ function PatientHome() {
                         <span className="appt-meta">
                           {visitTypeLabel(appointment.visit_type)} · {appointment.appointment_id}
                         </span>
+                        {appointment.reason ? (
+                          <span className="appt-reason">
+                            <strong>Reason:</strong> {appointment.reason}
+                          </span>
+                        ) : null}
+                        {appointment.status === "completed" && appointment.doctor_note ? (
+                          <div className="note-box">
+                            <span className="note-label">Doctor&apos;s note</span>
+                            <p>{appointment.doctor_note}</p>
+                          </div>
+                        ) : null}
                       </div>
                       <div className="appt-actions">
+                        {appointment.urgent ? <span className="urgent-tag">Urgent</span> : null}
                         <StatusPill status={appointment.status} />
                         {appointment.status === "booked" ? (
                           cancelId === appointment.appointment_id ? (

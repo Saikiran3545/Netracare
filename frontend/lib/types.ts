@@ -54,8 +54,50 @@ export interface Appointment {
   speciality: string;
   visit_type: VisitType;
   status: AppointmentStatus;
+  reason: string;
+  doctor_note?: string | null;
+  urgent: boolean;
   can_cancel: boolean;
   can_complete: boolean;
+  emergency_message?: string | null;
+}
+
+export interface UrgentCase {
+  id: number;
+  patient_id: string;
+  patient_name: string;
+  reason: string;
+  category: string;
+  explanation: string;
+  created_at: string;
+  seen_at?: string | null;
+  seen_by?: string | null;
+}
+
+export interface FactOfTheDay {
+  fact: string;
+  caveat: string;
+  source: "llm" | "fallback";
+}
+
+export interface SummaryVisit {
+  appointment_id: string;
+  date: string;
+  doctor_id: string;
+  doctor_name: string;
+  speciality: string;
+  doctor_note?: string | null;
+}
+
+export interface DoctorSummary {
+  patient_id: string;
+  patient_name: string;
+  appointment_id?: string | null;
+  appointment_reason?: string | null;
+  summary_label: string;
+  summary: string;
+  fallback: boolean;
+  visits: SummaryVisit[];
 }
 
 export interface FollowUpOption {
@@ -79,6 +121,7 @@ export interface BookPayload {
   visit_type: VisitType;
   date: string;
   start_time: string;
+  reason: string;
   patient_id?: string | null;
   patient_name?: string | null;
   patient_mobile?: string | null;

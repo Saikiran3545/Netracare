@@ -2,3 +2,8 @@ fastapi==0.165.0
 uvicorn[standard]==0.55.0
 sqlmodel==0.0.50
 pydantic==2.14.4
+python-dotenv==1.2.4
+langchain==1.7.1
+langchain-core==1.9.7
+langchain-google-genai==4.6.1
+langchain-openai==1.8.11

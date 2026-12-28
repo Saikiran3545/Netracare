@@ -2,10 +2,13 @@ import type {
   Appointment,
   BookPayload,
   Doctor,
+  DoctorSummary,
+  FactOfTheDay,
   FollowUpOption,
   LoginResponse,
   PatientLookup,
   SlotsResponse,
+  UrgentCase,
   User,
 } from "./types";
 
@@ -14,12 +17,23 @@ const TOKEN_KEY = "netracare.token";
 export class ApiError extends Error {
   status: number;
   reasonCode?: string;
+  emergencyMessage?: string;
+  category?: string;
+  urgentCaseId?: number;
 
-  constructor(status: number, message: string, reasonCode?: string) {
+  constructor(
+    status: number,
+    message: string,
+    reasonCode?: string,
+    extra: { emergencyMessage?: string; category?: string; urgentCaseId?: number } = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.reasonCode = reasonCode;
+    this.emergencyMessage = extra.emergencyMessage;
+    this.category = extra.category;
+    this.urgentCaseId = extra.urgentCaseId;
   }
 }
 
@@ -70,7 +84,14 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!response.ok) {
     const body = data as
-      | { message?: string; reason_code?: string; detail?: { message?: string; reason_code?: string } | string }
+      | {
+          message?: string;
+          reason_code?: string;
+          emergency_message?: string;
+          category?: string;
+          urgent_case_id?: number;
+          detail?: { message?: string; reason_code?: string } | string;
+        }
       | null;
     const message =
       body?.message ??
@@ -82,7 +103,11 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       (body && typeof body.detail === "object" ? body.detail?.reason_code : undefined);
 
     if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
-    throw new ApiError(response.status, message, reasonCode);
+    throw new ApiError(response.status, message, reasonCode, {
+      emergencyMessage: body?.emergency_message,
+      category: body?.category,
+      urgentCaseId: body?.urgent_case_id,
+    });
   }
 
   return data as T;
@@ -125,13 +150,35 @@ export const api = {
       method: "POST",
     }),
 
-  complete: (appointmentId: string) =>
+  complete: (appointmentId: string, doctorNote: string) =>
     request<Appointment>(`/appointments/${encodeURIComponent(appointmentId)}/complete`, {
       method: "POST",
+      body: { doctor_note: doctorNote },
     }),
 
   followUps: () => request<FollowUpOption[]>("/me/follow-up-options"),
 
   lookupPatient: (mobile: string) =>
     request<PatientLookup>(`/patients/lookup?mobile=${encodeURIComponent(mobile)}`),
+
+  urgentCases: () => request<UrgentCase[]>("/urgent-cases"),
+
+  markUrgentCaseSeen: (caseId: number) =>
+    request<UrgentCase>(`/urgent-cases/${caseId}/seen`, { method: "POST" }),
+
+  factOfTheDay: (previousFact?: string) =>
+    request<FactOfTheDay>(
+      previousFact
+        ? `/fact-of-the-day?previous_fact=${encodeURIComponent(previousFact)}`
+        : "/fact-of-the-day",
+    ),
+
+  patientSummary: (patientId: string, appointmentId?: string) => {
+    const query = appointmentId
+      ? `?appointment_id=${encodeURIComponent(appointmentId)}`
+      : "";
+    return request<DoctorSummary>(
+      `/doctor/patients/${encodeURIComponent(patientId)}/summary${query}`,
+    );
+  },
 };

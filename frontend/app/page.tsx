@@ -116,7 +116,7 @@ export default function LoginPage() {
           <strong>NetraCare</strong>
         </div>
 
-        <span className="login-overline">Fictional eye clinic · Iteration 1</span>
+        <span className="login-overline">Fictional eye clinic · Iteration 2</span>
 
         <h1 className="login-title">Clear appointments. Calm clinic.</h1>
 
@@ -136,19 +136,22 @@ export default function LoginPage() {
           <li>
             <span className="point-dot">P</span>
             <span>
-              <b>Patients</b> see doctors, free slots and only their own appointments.
+              <b>Patients</b> see doctors, free slots, a daily eye fact and only their own
+              appointments.
             </span>
           </li>
           <li>
             <span className="point-dot">S</span>
             <span>
-              <b>Staff</b> see the whole day, book walk-ins and can cancel inside two hours.
+              <b>Staff</b> see the whole day, triage urgent cases, book walk-ins and can cancel
+              inside two hours.
             </span>
           </li>
           <li>
             <span className="point-dot">D</span>
             <span>
-              <b>Doctors</b> see their own day list and mark visits completed.
+              <b>Doctors</b> see their own day list, save notes when completing a visit and open an
+              AI patient summary.
             </span>
           </li>
         </ul>
